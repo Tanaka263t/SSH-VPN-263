@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import * as SecureStore from 'expo-secure-store';
-import { useEffect, useState } from 'react';
+import TcpSocket from 'react-native-tcp-socket';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -19,6 +20,8 @@ type ConnectionProfile = {
   username: string;
 };
 
+type Transport = 'tcp' | 'tls';
+
 const PROFILE_KEY = '1tap-ssh-profile';
 
 export default function App() {
@@ -28,6 +31,9 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [connected, setConnected] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [transport, setTransport] = useState<Transport>('tcp');
+  const [connectionMessage, setConnectionMessage] = useState('');
+  const socketRef = useRef<ReturnType<typeof TcpSocket.createConnection> | null>(null);
 
   useEffect(() => {
     void Promise.all([
@@ -76,7 +82,54 @@ export default function App() {
       Alert.alert('Missing details', 'Enter a host and username.');
       return;
     }
-    setConnected((value) => !value);
+
+    if (connected) {
+      socketRef.current?.destroy();
+      socketRef.current = null;
+      setConnected(false);
+      setConnectionMessage('Disconnected');
+      return;
+    }
+
+    const portNumber = Number.parseInt(port || '22', 10);
+    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+      Alert.alert('Invalid port', 'Enter a port between 1 and 65535.');
+      return;
+    }
+
+    setConnectionMessage(`Opening ${transport.toUpperCase()} connection...`);
+    const onConnected = () => {
+      setConnected(true);
+      setConnectionMessage(`${transport.toUpperCase()} transport connected`);
+    };
+    const options = {
+      host: host.trim(),
+      port: portNumber,
+      timeout: 15000,
+    };
+
+    const socket =
+      transport === 'tls'
+        ? TcpSocket.connectTLS(options, onConnected)
+        : TcpSocket.createConnection(options, onConnected);
+    socketRef.current = socket;
+
+    socket.on('data', (data) => {
+      setConnectionMessage(
+        data.toString().trim().slice(0, 120) || `${transport.toUpperCase()} transport connected`,
+      );
+    });
+    socket.on('error', (error) => {
+      socketRef.current = null;
+      setConnected(false);
+      setConnectionMessage(error.message);
+      Alert.alert('Connection failed', error.message);
+    });
+    socket.on('close', () => {
+      socketRef.current = null;
+      setConnected(false);
+      setConnectionMessage('Disconnected');
+    });
   }
 
   return (
@@ -111,10 +164,37 @@ export default function App() {
           ) : (
             <Text style={styles.cardDetail}>Add your SSH server details below</Text>
           )}
+          {connectionMessage ? (
+            <Text style={styles.connectionMessage}>{connectionMessage}</Text>
+          ) : null}
         </View>
 
         <View style={styles.formCard}>
           <Text style={styles.sectionTitle}>Server details</Text>
+
+          <Text style={styles.label}>Internet transport</Text>
+          <View style={styles.transportRow}>
+            {(['tcp', 'tls'] as Transport[]).map((item) => (
+              <Pressable
+                accessibilityRole="button"
+                key={item}
+                onPress={() => setTransport(item)}
+                style={[
+                  styles.transportButton,
+                  transport === item && styles.transportButtonActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.transportButtonText,
+                    transport === item && styles.transportButtonTextActive,
+                  ]}
+                >
+                  {item.toUpperCase()}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
 
           <Text style={styles.label}>Host</Text>
           <TextInput
@@ -267,6 +347,36 @@ const styles = StyleSheet.create({
   cardDetail: {
     color: '#AAB4C7',
     marginTop: 14,
+  },
+  connectionMessage: {
+    color: '#55D6BE',
+    fontSize: 12,
+    marginTop: 10,
+  },
+  transportRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 16,
+  },
+  transportButton: {
+    height: 40,
+    minWidth: 72,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#34445F',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  transportButtonActive: {
+    borderColor: '#55D6BE',
+    backgroundColor: '#143A3A',
+  },
+  transportButtonText: {
+    color: '#AAB4C7',
+    fontWeight: '800',
+  },
+  transportButtonTextActive: {
+    color: '#55D6BE',
   },
   status: {
     color: '#AAB4C7',
