@@ -28,7 +28,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: mobile
-        run: npm ci
+        run: npm install --legacy-peer-deps
 
       - name: Generate Android project
         working-directory: mobile
